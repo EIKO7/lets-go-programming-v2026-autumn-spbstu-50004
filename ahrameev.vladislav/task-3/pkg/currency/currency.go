@@ -12,19 +12,13 @@ import (
 )
 
 type ValCurs struct {
-	XMLName xml.Name `xml:"ValCurs"`
-	Date    string   `xml:"Date,attr"`
-	Name    string   `xml:"name,attr"`
 	Valutes []Valute `xml:"Valute"`
 }
 
 type Valute struct {
-	ID       string `xml:"ID,attr"`
-	NumCode  string `xml:"NumCode"`
-	CharCode string `xml:"CharCode"`
-	Nominal  int    `xml:"Nominal"`
-	Name     string `xml:"Name"`
-	Value    string `xml:"Value"`
+	NumCode  int     `json:"num_code"`
+	CharCode string  `json:"char_code"`
+	Value    float64 `json:"value"`
 }
 
 func ParseXML(data []byte) (ValCurs, error) {
@@ -40,6 +34,40 @@ func ParseXML(data []byte) (ValCurs, error) {
 	return valCurs, nil
 }
 
+func (v *Valute) UnmarshalXML(decoder *xml.Decoder, startElement xml.StartElement) error {
+	var raw struct {
+		NumCode  string `xml:"NumCode"`
+		CharCode string `xml:"CharCode"`
+		Value    string `xml:"Value"`
+	}
+
+	if err := decoder.DecodeElement(&raw, &startElement); err != nil {
+		return fmt.Errorf("failed to decode valute: %w", err)
+	}
+
+	numCode := 0
+
+	if raw.NumCode != "" {
+		var err error
+
+		numCode, err = strconv.Atoi(raw.NumCode)
+		if err != nil {
+			return fmt.Errorf("invalid NumCode %q: %w", raw.NumCode, err)
+		}
+	}
+
+	value, err := parseValue(raw.Value)
+	if err != nil {
+		return fmt.Errorf("invalid Value %q: %w", raw.Value, err)
+	}
+
+	v.NumCode = numCode
+	v.CharCode = raw.CharCode
+	v.Value = value
+
+	return nil
+}
+
 func parseValue(value string) (float64, error) {
 	normalized := strings.ReplaceAll(value, ",", ".")
 
@@ -51,44 +79,8 @@ func parseValue(value string) (float64, error) {
 	return result, nil
 }
 
-type CurrencyResult struct {
-	NumCode  int     `json:"num_code"`
-	CharCode string  `json:"char_code"`
-	Value    float64 `json:"value"`
-}
-
-func ToResults(valutes []Valute) ([]CurrencyResult, error) {
-	results := make([]CurrencyResult, 0, len(valutes))
-
-	for _, valute := range valutes {
-		numCode := 0
-
-		if valute.NumCode != "" {
-			parsedNum, err := strconv.Atoi(valute.NumCode)
-			if err != nil {
-				return nil, fmt.Errorf("invalid NumCode %q: %w", valute.NumCode, err)
-			}
-
-			numCode = parsedNum
-		}
-
-		value, err := parseValue(valute.Value)
-		if err != nil {
-			return nil, fmt.Errorf("invalid Value %q: %w", valute.Value, err)
-		}
-
-		results = append(results, CurrencyResult{
-			NumCode:  numCode,
-			CharCode: valute.CharCode,
-			Value:    value,
-		})
-	}
-
-	return results, nil
-}
-
-func SortByValueDescending(results []CurrencyResult) {
-	sort.Slice(results, func(i, j int) bool {
-		return results[i].Value > results[j].Value
+func SortByValueDescending(valutes []Valute) {
+	sort.Slice(valutes, func(left, right int) bool {
+		return valutes[left].Value > valutes[right].Value
 	})
 }

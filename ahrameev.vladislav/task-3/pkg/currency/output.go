@@ -8,8 +8,8 @@ import (
 
 const filePerm = 0o600
 
-func SaveToJSON(results []CurrencyResult, path string) error {
-	data, err := json.MarshalIndent(results, "", "  ")
+func SaveToJSON(valutes []Valute, path string) error {
+	data, err := json.MarshalIndent(valutes, "", "  ")
 	if err != nil {
 		return fmt.Errorf("failed to marshal JSON: %w", err)
 	}
