@@ -190,9 +190,7 @@ func (c *conveyerImpl) Run(ctx context.Context) error {
 	}
 
 	cancel()
-	for _, channel := range sources {
-		safeClose(channel)
-	}
+	closeChannels(sources)
 
 	waitGroup.Wait()
 	c.closeAllChannels()
@@ -205,6 +203,12 @@ func (c *conveyerImpl) Run(ctx context.Context) error {
 	}
 
 	return runErr
+}
+
+func closeChannels(channels []chan string) {
+	for _, channel := range channels {
+		safeClose(channel)
+	}
 }
 
 func (c *conveyerImpl) closeAllChannels() {
