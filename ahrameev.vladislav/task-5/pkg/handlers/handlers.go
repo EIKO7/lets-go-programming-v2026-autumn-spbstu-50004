@@ -2,9 +2,12 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 )
+
+var ErrCantBeDecorated = errors.New("can't be decorated")
 
 const decoratorPrefix = "decorated:"
 
@@ -16,7 +19,7 @@ func PrefixDecoratorFunc(
 	for {
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return fmt.Errorf("context canceled: %w", ctx.Err())
 		case data, ok := <-input:
 			if !ok {
 				close(output)
@@ -25,7 +28,7 @@ func PrefixDecoratorFunc(
 			}
 
 			if strings.Contains(data, "no decorator") {
-				return fmt.Errorf("can't be decorated")
+				return ErrCantBeDecorated
 			}
 
 			if !strings.HasPrefix(data, decoratorPrefix) {
@@ -34,7 +37,7 @@ func PrefixDecoratorFunc(
 
 			select {
 			case <-ctx.Done():
-				return ctx.Err()
+				return fmt.Errorf("context canceled: %w", ctx.Err())
 			case output <- data:
 			}
 		}
@@ -57,7 +60,7 @@ func SeparatorFunc(
 	for {
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return fmt.Errorf("context canceled: %w", ctx.Err())
 		case data, ok := <-input:
 			if !ok {
 				return nil
@@ -72,7 +75,7 @@ func SeparatorFunc(
 
 			select {
 			case <-ctx.Done():
-				return ctx.Err()
+				return fmt.Errorf("context canceled: %w", ctx.Err())
 			case channel <- data:
 			}
 		}
@@ -100,7 +103,7 @@ func MultiplexerFunc(
 
 			select {
 			case <-ctx.Done():
-				return ctx.Err()
+				return fmt.Errorf("context canceled: %w", ctx.Err())
 			case data, ok := <-channel:
 				if !ok {
 					inputs[channelIndex] = nil
@@ -115,7 +118,7 @@ func MultiplexerFunc(
 
 				select {
 				case <-ctx.Done():
-					return ctx.Err()
+					return fmt.Errorf("context canceled: %w", ctx.Err())
 				case output <- data:
 				}
 			}

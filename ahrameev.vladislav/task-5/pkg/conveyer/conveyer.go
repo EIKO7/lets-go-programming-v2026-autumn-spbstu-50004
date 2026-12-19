@@ -2,9 +2,11 @@ package conveyer
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"sync"
 )
+
+var ErrChanNotFound = errors.New("chan not found")
 
 type DecoratorFunc func(
 	ctx context.Context,
@@ -25,9 +27,9 @@ type SeparatorFunc func(
 ) error
 
 type conveyer interface {
-	RegisterDecorator(fn DecoratorFunc, input string, output string)
-	RegisterMultiplexer(fn MultiplexerFunc, inputs []string, output string)
-	RegisterSeparator(fn SeparatorFunc, input string, outputs []string)
+	RegisterDecorator(decoratorFn DecoratorFunc, input string, output string)
+	RegisterMultiplexer(multiplexerFn MultiplexerFunc, inputs []string, output string)
+	RegisterSeparator(separatorFn SeparatorFunc, input string, outputs []string)
 	Run(ctx context.Context) error
 	Send(input string, data string) error
 	Recv(output string) (string, error)
@@ -50,6 +52,8 @@ func New(size int) *conveyerImpl {
 	return &conveyerImpl{
 		size:     size,
 		channels: make(map[string]chan string),
+		handlers: nil,
+		mu:       sync.Mutex{},
 	}
 }
 
@@ -63,7 +67,7 @@ func (c *conveyerImpl) getOrCreateChannel(name string) chan string {
 	return channel
 }
 
-func (c *conveyerImpl) RegisterDecorator(fn DecoratorFunc, input string, output string) {
+func (c *conveyerImpl) RegisterDecorator(decoratorFn DecoratorFunc, input string, output string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -72,12 +76,12 @@ func (c *conveyerImpl) RegisterDecorator(fn DecoratorFunc, input string, output 
 
 	c.handlers = append(c.handlers, handlerEntry{
 		fn: func(ctx context.Context) error {
-			return fn(ctx, inputChannel, outputChannel)
+			return decoratorFn(ctx, inputChannel, outputChannel)
 		},
 	})
 }
 
-func (c *conveyerImpl) RegisterMultiplexer(fn MultiplexerFunc, inputs []string, output string) {
+func (c *conveyerImpl) RegisterMultiplexer(multiplexerFn MultiplexerFunc, inputs []string, output string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -90,12 +94,12 @@ func (c *conveyerImpl) RegisterMultiplexer(fn MultiplexerFunc, inputs []string, 
 
 	c.handlers = append(c.handlers, handlerEntry{
 		fn: func(ctx context.Context) error {
-			return fn(ctx, inputChannels, outputChannel)
+			return multiplexerFn(ctx, inputChannels, outputChannel)
 		},
 	})
 }
 
-func (c *conveyerImpl) RegisterSeparator(fn SeparatorFunc, input string, outputs []string) {
+func (c *conveyerImpl) RegisterSeparator(separatorFn SeparatorFunc, input string, outputs []string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -108,7 +112,7 @@ func (c *conveyerImpl) RegisterSeparator(fn SeparatorFunc, input string, outputs
 
 	c.handlers = append(c.handlers, handlerEntry{
 		fn: func(ctx context.Context) error {
-			return fn(ctx, inputChannel, outputChannels)
+			return separatorFn(ctx, inputChannel, outputChannels)
 		},
 	})
 }
@@ -122,8 +126,8 @@ func (c *conveyerImpl) Run(ctx context.Context) error {
 	errCh := make(chan error, len(c.handlers))
 
 	for _, entry := range c.handlers {
-		go func(fn func(ctx context.Context) error) {
-			if err := fn(runCtx); err != nil {
+		go func(handlerFn func(ctx context.Context) error) {
+			if err := handlerFn(runCtx); err != nil {
 				errCh <- err
 			}
 		}(entry.fn)
@@ -161,7 +165,7 @@ func (c *conveyerImpl) Send(input string, data string) error {
 	c.mu.Unlock()
 
 	if !ok {
-		return fmt.Errorf("chan not found")
+		return ErrChanNotFound
 	}
 
 	channel <- data
@@ -175,7 +179,7 @@ func (c *conveyerImpl) Recv(output string) (string, error) {
 	c.mu.Unlock()
 
 	if !ok {
-		return "", fmt.Errorf("chan not found")
+		return "", ErrChanNotFound
 	}
 
 	value, more := <-channel
