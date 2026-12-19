@@ -78,7 +78,7 @@ func TestGetNames(t *testing.T) {
 func TestGetUniqueNames(t *testing.T) {
 	t.Parallel()
 
-	for i, row := range getUniqueNamesTestTable {
+	for _, row := range getUniqueNamesTestTable {
 		t.Run("", func(t *testing.T) {
 			t.Parallel()
 
