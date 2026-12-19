@@ -111,3 +111,45 @@ func (c *conveyerImpl) RegisterSeparator(fn SeparatorFunc, input string, outputs
 		},
 	})
 }
+
+func (c *conveyerImpl) Run(ctx context.Context) error {
+	c.mu.Lock()
+
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	errCh := make(chan error, len(c.handlers))
+
+	for _, entry := range c.handlers {
+		go func(fn func(ctx context.Context) error) {
+			if err := fn(runCtx); err != nil {
+				errCh <- err
+			}
+		}(entry.fn)
+	}
+
+	c.mu.Unlock()
+
+	var runErr error
+
+	select {
+	case <-runCtx.Done():
+		runErr = runCtx.Err()
+	case err := <-errCh:
+		runErr = err
+	}
+
+	c.closeAllChannels()
+
+	return runErr
+}
+
+func (c *conveyerImpl) closeAllChannels() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	for name, channel := range c.channels {
+		close(channel)
+		delete(c.channels, name)
+	}
+}
