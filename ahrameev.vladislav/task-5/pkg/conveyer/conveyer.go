@@ -2,6 +2,7 @@ package conveyer
 
 import (
 	"context"
+	"fmt"
 	"sync"
 )
 
@@ -152,4 +153,35 @@ func (c *conveyerImpl) closeAllChannels() {
 		close(channel)
 		delete(c.channels, name)
 	}
+}
+
+func (c *conveyerImpl) Send(input string, data string) error {
+	c.mu.Lock()
+	channel, ok := c.channels[input]
+	c.mu.Unlock()
+
+	if !ok {
+		return fmt.Errorf("chan not found")
+	}
+
+	channel <- data
+
+	return nil
+}
+
+func (c *conveyerImpl) Recv(output string) (string, error) {
+	c.mu.Lock()
+	channel, ok := c.channels[output]
+	c.mu.Unlock()
+
+	if !ok {
+		return "", fmt.Errorf("chan not found")
+	}
+
+	value, more := <-channel
+	if !more {
+		return "undefined", nil
+	}
+
+	return value, nil
 }
