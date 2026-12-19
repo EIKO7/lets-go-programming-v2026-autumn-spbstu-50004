@@ -170,9 +170,8 @@ func (c *conveyerImpl) closeAllChannels() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	for name, channel := range c.channels {
+	for _, channel := range c.channels {
 		safeClose(channel)
-		delete(c.channels, name)
 	}
 }
 
