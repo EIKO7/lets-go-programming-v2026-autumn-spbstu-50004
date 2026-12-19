@@ -3,11 +3,14 @@ package conveyer
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
-	"time"
 )
 
-var ErrChanNotFound = errors.New("chan not found")
+var (
+	ErrChanNotFound = errors.New("chan not found")
+	ErrChanClosed   = errors.New("chan closed")
+)
 
 type DecoratorFunc func(
 	ctx context.Context,
@@ -37,7 +40,8 @@ type conveyer interface {
 }
 
 type handlerEntry struct {
-	fn func(ctx context.Context) error
+	fn      func(ctx context.Context) error
+	outputs []string
 }
 
 type conveyerImpl struct {
@@ -66,6 +70,10 @@ func safeClose(channel chan string) {
 	close(channel)
 }
 
+func isContextError(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+}
+
 func (c *conveyerImpl) getOrCreateChannel(name string) chan string {
 	channel, ok := c.channels[name]
 	if !ok {
@@ -87,6 +95,7 @@ func (c *conveyerImpl) RegisterDecorator(decoratorFn DecoratorFunc, input string
 		fn: func(ctx context.Context) error {
 			return decoratorFn(ctx, inputChannel, outputChannel)
 		},
+		outputs: []string{output},
 	})
 }
 
@@ -105,6 +114,7 @@ func (c *conveyerImpl) RegisterMultiplexer(multiplexerFn MultiplexerFunc, inputs
 		fn: func(ctx context.Context) error {
 			return multiplexerFn(ctx, inputChannels, outputChannel)
 		},
+		outputs: []string{output},
 	})
 }
 
@@ -123,50 +133,76 @@ func (c *conveyerImpl) RegisterSeparator(separatorFn SeparatorFunc, input string
 		fn: func(ctx context.Context) error {
 			return separatorFn(ctx, inputChannel, outputChannels)
 		},
+		outputs: slices.Clone(outputs),
 	})
 }
 
-func (c *conveyerImpl) Run(ctx context.Context) error {
+func (c *conveyerImpl) snapshot() ([]handlerEntry, []chan string) {
 	c.mu.Lock()
+	defer c.mu.Unlock()
 
-	runCtx, cancel := context.WithCancel(ctx)
-
-	defer cancel()
-
-	errCh := make(chan error, len(c.handlers))
-
-	waitGroup := sync.WaitGroup{}
-
-	waitGroup.Add(len(c.handlers))
+	produced := make(map[string]struct{})
 
 	for _, entry := range c.handlers {
+		for _, name := range entry.outputs {
+			produced[name] = struct{}{}
+		}
+	}
+
+	sources := make([]chan string, 0, len(c.channels))
+
+	for name, channel := range c.channels {
+		if _, ok := produced[name]; !ok {
+			sources = append(sources, channel)
+		}
+	}
+
+	return slices.Clone(c.handlers), sources
+}
+
+func (c *conveyerImpl) Run(ctx context.Context) error {
+	handlers, sources := c.snapshot()
+
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	errCh := make(chan error, len(handlers))
+	waitGroup := sync.WaitGroup{}
+
+	for _, entry := range handlers {
+		waitGroup.Add(1)
+
 		go func(handlerFn func(ctx context.Context) error) {
 			defer waitGroup.Done()
 
-			if err := handlerFn(runCtx); err != nil {
+			err := handlerFn(runCtx)
+			if err != nil && !isContextError(err) {
 				errCh <- err
 			}
 		}(entry.fn)
 	}
 
-	c.mu.Unlock()
-
 	var runErr error
 
 	select {
 	case <-runCtx.Done():
-		runErr = nil
-	case err := <-errCh:
-		cancel()
-
-		runErr = err
+	case runErr = <-errCh:
 	}
 
-	time.Sleep(200 * time.Millisecond)
+	cancel()
+	for _, channel := range sources {
+		safeClose(channel)
+	}
 
 	waitGroup.Wait()
-
 	c.closeAllChannels()
+
+	if runErr == nil {
+		select {
+		case runErr = <-errCh:
+		default:
+		}
+	}
 
 	return runErr
 }
@@ -180,7 +216,7 @@ func (c *conveyerImpl) closeAllChannels() {
 	}
 }
 
-func (c *conveyerImpl) Send(input string, data string) error {
+func (c *conveyerImpl) Send(input string, data string) (err error) {
 	c.mu.Lock()
 	channel, ok := c.channels[input]
 	c.mu.Unlock()
@@ -188,6 +224,12 @@ func (c *conveyerImpl) Send(input string, data string) error {
 	if !ok {
 		return ErrChanNotFound
 	}
+
+	defer func() {
+		if recover() != nil {
+			err = ErrChanClosed
+		}
+	}()
 
 	channel <- data
 
