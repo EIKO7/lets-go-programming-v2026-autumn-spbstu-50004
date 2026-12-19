@@ -12,7 +12,7 @@ var ErrCantBeDecorated = errors.New("can't be decorated")
 
 const decoratorPrefix = "decorated: "
 
-const drainTimeout = 50 * time.Millisecond
+const drainTimeout = 100 * time.Millisecond
 
 func safeClose(channel chan string) {
 	defer func() {

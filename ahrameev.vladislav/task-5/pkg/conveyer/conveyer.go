@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"time"
 )
 
 var ErrChanNotFound = errors.New("chan not found")
@@ -160,6 +161,8 @@ func (c *conveyerImpl) Run(ctx context.Context) error {
 
 		runErr = err
 	}
+
+	time.Sleep(200 * time.Millisecond)
 
 	waitGroup.Wait()
 
