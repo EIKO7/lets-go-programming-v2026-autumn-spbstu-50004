@@ -47,7 +47,7 @@ func mockDbRows(names []string) *sqlmock.Rows {
 func TestGetNames(t *testing.T) {
 	t.Parallel()
 
-	for i, row := range getNamesTestTable {
+	for _, row := range getNamesTestTable {
 		t.Run("", func(t *testing.T) {
 			t.Parallel()
 
