@@ -9,7 +9,7 @@ import (
 
 var ErrCantBeDecorated = errors.New("can't be decorated")
 
-const decoratorPrefix = "decorated:"
+const decoratorPrefix = "decorated: "
 
 func safeClose(channel chan string) {
 	defer func() {
