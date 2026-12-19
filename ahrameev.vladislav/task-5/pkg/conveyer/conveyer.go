@@ -132,26 +132,44 @@ func (c *conveyerImpl) Run(ctx context.Context) error {
 	defer cancel()
 
 	errCh := make(chan error, len(c.handlers))
+	doneCh := make(chan struct{}, len(c.handlers))
+	var wg sync.WaitGroup
 
 	for _, entry := range c.handlers {
+		wg.Add(1)
 		go func(handlerFn func(ctx context.Context) error) {
+			defer wg.Done()
 			if err := handlerFn(runCtx); err != nil {
 				errCh <- err
 			}
+			doneCh <- struct{}{}
 		}(entry.fn)
 	}
 
 	c.mu.Unlock()
 
 	var runErr error
+	completedCount := 0
 
-	select {
-	case <-runCtx.Done():
-		runErr = nil
-	case err := <-errCh:
-		runErr = err
+	for completedCount < len(c.handlers) {
+		select {
+		case <-runCtx.Done():
+			runErr = nil
+			wg.Wait()
+			c.closeAllChannels()
+			return runErr
+		case err := <-errCh:
+			runErr = err
+			cancel()
+			wg.Wait()
+			c.closeAllChannels()
+			return runErr
+		case <-doneCh:
+			completedCount++
+		}
 	}
 
+	wg.Wait()
 	c.closeAllChannels()
 
 	return runErr
