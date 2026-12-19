@@ -5,11 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 )
 
 var ErrCantBeDecorated = errors.New("can't be decorated")
 
 const decoratorPrefix = "decorated: "
+
+const drainTimeout = 50 * time.Millisecond
 
 func safeClose(channel chan string) {
 	defer func() {
@@ -19,7 +22,21 @@ func safeClose(channel chan string) {
 	close(channel)
 }
 
-func drainDecorator(input, output chan string, transform func(string) string) {
+func transformData(data string) string {
+	if strings.Contains(data, "no decorator") {
+		return data
+	}
+
+	if !strings.HasPrefix(data, decoratorPrefix) {
+		return decoratorPrefix + data
+	}
+
+	return data
+}
+
+func drainDecorator(input, output chan string) {
+	timeout := time.After(drainTimeout)
+
 	for {
 		select {
 		case data, ok := <-input:
@@ -28,11 +45,11 @@ func drainDecorator(input, output chan string, transform func(string) string) {
 			}
 
 			select {
-			case output <- transform(data):
-			default:
+			case output <- transformData(data):
+			case <-timeout:
 				return
 			}
-		default:
+		case <-timeout:
 			return
 		}
 	}
@@ -63,35 +80,13 @@ func PrefixDecoratorFunc(
 			select {
 			case output <- data:
 			case <-ctx.Done():
-				drainDecorator(input, output, func(s string) string {
-					if strings.Contains(s, "no decorator") {
-						return s
-					}
-
-					if !strings.HasPrefix(s, decoratorPrefix) {
-						return decoratorPrefix + s
-					}
-
-					return s
-				})
-
+				drainDecorator(input, output)
 				safeClose(output)
 
 				return fmt.Errorf("context canceled: %w", ctx.Err())
 			}
 		case <-ctx.Done():
-			drainDecorator(input, output, func(s string) string {
-				if strings.Contains(s, "no decorator") {
-					return s
-				}
-
-				if !strings.HasPrefix(s, decoratorPrefix) {
-					return decoratorPrefix + s
-				}
-
-				return s
-			})
-
+			drainDecorator(input, output)
 			safeClose(output)
 
 			return fmt.Errorf("context canceled: %w", ctx.Err())
@@ -100,6 +95,8 @@ func PrefixDecoratorFunc(
 }
 
 func drainSeparator(input chan string, outputs []chan string, index *int) {
+	timeout := time.After(drainTimeout)
+
 	for {
 		select {
 		case data, ok := <-input:
@@ -111,15 +108,15 @@ func drainSeparator(input chan string, outputs []chan string, index *int) {
 				continue
 			}
 
-			ch := outputs[(*index)%len(outputs)]
+			channel := outputs[(*index)%len(outputs)]
 			*index++
 
 			select {
-			case ch <- data:
-			default:
+			case channel <- data:
+			case <-timeout:
 				return
 			}
-		default:
+		case <-timeout:
 			return
 		}
 	}
@@ -136,8 +133,8 @@ func SeparatorFunc(
 		select {
 		case data, ok := <-input:
 			if !ok {
-				for _, ch := range outputs {
-					safeClose(ch)
+				for _, channel := range outputs {
+					safeClose(channel)
 				}
 
 				return nil
@@ -147,16 +144,16 @@ func SeparatorFunc(
 				continue
 			}
 
-			ch := outputs[index%len(outputs)]
+			channel := outputs[index%len(outputs)]
 			index++
 
 			select {
-			case ch <- data:
+			case channel <- data:
 			case <-ctx.Done():
 				drainSeparator(input, outputs, &index)
 
-				for _, ch := range outputs {
-					safeClose(ch)
+				for _, channel := range outputs {
+					safeClose(channel)
 				}
 
 				return fmt.Errorf("context canceled: %w", ctx.Err())
@@ -164,8 +161,8 @@ func SeparatorFunc(
 		case <-ctx.Done():
 			drainSeparator(input, outputs, &index)
 
-			for _, ch := range outputs {
-				safeClose(ch)
+			for _, channel := range outputs {
+				safeClose(channel)
 			}
 
 			return fmt.Errorf("context canceled: %w", ctx.Err())
@@ -174,16 +171,18 @@ func SeparatorFunc(
 }
 
 func drainMultiplexer(inputs []chan string, output chan string) {
-	for _, ch := range inputs {
-		if ch == nil {
+	timeout := time.After(drainTimeout)
+
+	for _, channel := range inputs {
+		if channel == nil {
 			continue
 		}
 
 		for {
 			select {
-			case data, ok := <-ch:
+			case data, ok := <-channel:
 				if !ok {
-					return
+					goto nextChannel
 				}
 
 				if strings.Contains(data, "no multiplexer") {
@@ -192,13 +191,15 @@ func drainMultiplexer(inputs []chan string, output chan string) {
 
 				select {
 				case output <- data:
-				default:
+				case <-timeout:
 					return
 				}
-			default:
+			case <-timeout:
 				return
 			}
 		}
+
+	nextChannel:
 	}
 }
 
@@ -238,14 +239,12 @@ func MultiplexerFunc(
 				case output <- data:
 				case <-ctx.Done():
 					drainMultiplexer(inputs, output)
-
 					safeClose(output)
 
 					return fmt.Errorf("context canceled: %w", ctx.Err())
 				}
 			case <-ctx.Done():
 				drainMultiplexer(inputs, output)
-
 				safeClose(output)
 
 				return fmt.Errorf("context canceled: %w", ctx.Err())
