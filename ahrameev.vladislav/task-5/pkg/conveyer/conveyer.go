@@ -57,6 +57,14 @@ func New(size int) *conveyerImpl {
 	}
 }
 
+func safeClose(channel chan string) {
+	defer func() {
+		_ = recover()
+	}()
+
+	close(channel)
+}
+
 func (c *conveyerImpl) getOrCreateChannel(name string) chan string {
 	channel, ok := c.channels[name]
 	if !ok {
@@ -154,14 +162,7 @@ func (c *conveyerImpl) closeAllChannels() {
 	defer c.mu.Unlock()
 
 	for name, channel := range c.channels {
-		func() {
-			defer func() {
-				recover()
-			}()
-
-			close(channel)
-		}()
-
+		safeClose(channel)
 		delete(c.channels, name)
 	}
 }

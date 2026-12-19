@@ -11,6 +11,14 @@ var ErrCantBeDecorated = errors.New("can't be decorated")
 
 const decoratorPrefix = "decorated:"
 
+func safeClose(channel chan string) {
+	defer func() {
+		_ = recover()
+	}()
+
+	close(channel)
+}
+
 func PrefixDecoratorFunc(
 	ctx context.Context,
 	input chan string,
@@ -22,7 +30,7 @@ func PrefixDecoratorFunc(
 			return fmt.Errorf("context canceled: %w", ctx.Err())
 		case data, ok := <-input:
 			if !ok {
-				close(output)
+				safeClose(output)
 
 				return nil
 			}
@@ -51,7 +59,7 @@ func SeparatorFunc(
 ) error {
 	defer func() {
 		for _, channel := range outputs {
-			close(channel)
+			safeClose(channel)
 		}
 	}()
 
@@ -87,7 +95,7 @@ func MultiplexerFunc(
 	inputs []chan string,
 	output chan string,
 ) error {
-	defer close(output)
+	defer safeClose(output)
 
 	if len(inputs) == 0 {
 		return nil
