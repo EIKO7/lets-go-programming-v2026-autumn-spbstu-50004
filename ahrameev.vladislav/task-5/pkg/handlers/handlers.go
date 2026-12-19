@@ -3,7 +3,6 @@ package handlers
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 )
 
@@ -26,8 +25,6 @@ func PrefixDecoratorFunc(
 ) error {
 	for {
 		select {
-		case <-ctx.Done():
-			return fmt.Errorf("context canceled: %w", ctx.Err())
 		case data, ok := <-input:
 			if !ok {
 				safeClose(output)
@@ -44,9 +41,40 @@ func PrefixDecoratorFunc(
 			}
 
 			select {
-			case <-ctx.Done():
-				return fmt.Errorf("context canceled: %w", ctx.Err())
 			case output <- data:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		case <-ctx.Done():
+			for {
+				select {
+				case data, ok := <-input:
+					if !ok {
+						safeClose(output)
+
+						return nil
+					}
+
+					if strings.Contains(data, "no decorator") {
+						return ErrCantBeDecorated
+					}
+
+					if !strings.HasPrefix(data, decoratorPrefix) {
+						data = decoratorPrefix + data
+					}
+
+					select {
+					case output <- data:
+					default:
+						safeClose(output)
+
+						return nil
+					}
+				default:
+					safeClose(output)
+
+					return nil
+				}
 			}
 		}
 	}
@@ -58,8 +86,8 @@ func SeparatorFunc(
 	outputs []chan string,
 ) error {
 	defer func() {
-		for _, channel := range outputs {
-			safeClose(channel)
+		for _, ch := range outputs {
+			safeClose(ch)
 		}
 	}()
 
@@ -67,8 +95,6 @@ func SeparatorFunc(
 
 	for {
 		select {
-		case <-ctx.Done():
-			return fmt.Errorf("context canceled: %w", ctx.Err())
 		case data, ok := <-input:
 			if !ok {
 				return nil
@@ -78,13 +104,37 @@ func SeparatorFunc(
 				continue
 			}
 
-			channel := outputs[index%len(outputs)]
+			ch := outputs[index%len(outputs)]
 			index++
 
 			select {
+			case ch <- data:
 			case <-ctx.Done():
-				return fmt.Errorf("context canceled: %w", ctx.Err())
-			case channel <- data:
+				return ctx.Err()
+			}
+		case <-ctx.Done():
+			for {
+				select {
+				case data, ok := <-input:
+					if !ok {
+						return nil
+					}
+
+					if len(outputs) == 0 {
+						continue
+					}
+
+					ch := outputs[index%len(outputs)]
+					index++
+
+					select {
+					case ch <- data:
+					default:
+						return nil
+					}
+				default:
+					return nil
+				}
 			}
 		}
 	}
@@ -110,8 +160,6 @@ func MultiplexerFunc(
 			}
 
 			select {
-			case <-ctx.Done():
-				return fmt.Errorf("context canceled: %w", ctx.Err())
 			case data, ok := <-channel:
 				if !ok {
 					inputs[channelIndex] = nil
@@ -125,10 +173,38 @@ func MultiplexerFunc(
 				}
 
 				select {
-				case <-ctx.Done():
-					return fmt.Errorf("context canceled: %w", ctx.Err())
 				case output <- data:
+				case <-ctx.Done():
+					return ctx.Err()
 				}
+			case <-ctx.Done():
+				for _, ch := range inputs {
+					if ch != nil {
+						for {
+							select {
+							case data, ok := <-ch:
+								if !ok {
+									goto drainDone
+								}
+
+								if strings.Contains(data, "no multiplexer") {
+									continue
+								}
+
+								select {
+								case output <- data:
+								default:
+									return nil
+								}
+							default:
+								goto drainDone
+							}
+						}
+					}
+				}
+
+			drainDone:
+				return nil
 			}
 		}
 	}
