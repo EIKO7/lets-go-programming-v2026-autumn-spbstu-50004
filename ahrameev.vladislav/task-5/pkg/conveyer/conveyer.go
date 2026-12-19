@@ -61,3 +61,53 @@ func (c *conveyerImpl) getOrCreateChannel(name string) chan string {
 
 	return channel
 }
+
+func (c *conveyerImpl) RegisterDecorator(fn DecoratorFunc, input string, output string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	inputChannel := c.getOrCreateChannel(input)
+	outputChannel := c.getOrCreateChannel(output)
+
+	c.handlers = append(c.handlers, handlerEntry{
+		fn: func(ctx context.Context) error {
+			return fn(ctx, inputChannel, outputChannel)
+		},
+	})
+}
+
+func (c *conveyerImpl) RegisterMultiplexer(fn MultiplexerFunc, inputs []string, output string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	inputChannels := make([]chan string, 0, len(inputs))
+	for _, name := range inputs {
+		inputChannels = append(inputChannels, c.getOrCreateChannel(name))
+	}
+
+	outputChannel := c.getOrCreateChannel(output)
+
+	c.handlers = append(c.handlers, handlerEntry{
+		fn: func(ctx context.Context) error {
+			return fn(ctx, inputChannels, outputChannel)
+		},
+	})
+}
+
+func (c *conveyerImpl) RegisterSeparator(fn SeparatorFunc, input string, outputs []string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	inputChannel := c.getOrCreateChannel(input)
+
+	outputChannels := make([]chan string, 0, len(outputs))
+	for _, name := range outputs {
+		outputChannels = append(outputChannels, c.getOrCreateChannel(name))
+	}
+
+	c.handlers = append(c.handlers, handlerEntry{
+		fn: func(ctx context.Context) error {
+			return fn(ctx, inputChannel, outputChannels)
+		},
+	})
+}
