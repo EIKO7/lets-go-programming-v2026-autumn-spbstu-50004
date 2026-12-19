@@ -19,6 +19,25 @@ func safeClose(channel chan string) {
 	close(channel)
 }
 
+func drainDecorator(input, output chan string, transform func(string) string) {
+	for {
+		select {
+		case data, ok := <-input:
+			if !ok {
+				return
+			}
+
+			select {
+			case output <- transform(data):
+			default:
+				return
+			}
+		default:
+			return
+		}
+	}
+}
+
 func PrefixDecoratorFunc(
 	ctx context.Context,
 	input chan string,
@@ -44,14 +63,64 @@ func PrefixDecoratorFunc(
 			select {
 			case output <- data:
 			case <-ctx.Done():
+				drainDecorator(input, output, func(s string) string {
+					if strings.Contains(s, "no decorator") {
+						return s
+					}
+
+					if !strings.HasPrefix(s, decoratorPrefix) {
+						return decoratorPrefix + s
+					}
+
+					return s
+				})
+
 				safeClose(output)
 
 				return fmt.Errorf("context canceled: %w", ctx.Err())
 			}
 		case <-ctx.Done():
+			drainDecorator(input, output, func(s string) string {
+				if strings.Contains(s, "no decorator") {
+					return s
+				}
+
+				if !strings.HasPrefix(s, decoratorPrefix) {
+					return decoratorPrefix + s
+				}
+
+				return s
+			})
+
 			safeClose(output)
 
 			return fmt.Errorf("context canceled: %w", ctx.Err())
+		}
+	}
+}
+
+func drainSeparator(input chan string, outputs []chan string, index *int) {
+	for {
+		select {
+		case data, ok := <-input:
+			if !ok {
+				return
+			}
+
+			if len(outputs) == 0 {
+				continue
+			}
+
+			ch := outputs[(*index)%len(outputs)]
+			*index++
+
+			select {
+			case ch <- data:
+			default:
+				return
+			}
+		default:
+			return
 		}
 	}
 }
@@ -84,18 +153,51 @@ func SeparatorFunc(
 			select {
 			case ch <- data:
 			case <-ctx.Done():
-				for _, c := range outputs {
-					safeClose(c)
+				drainSeparator(input, outputs, &index)
+
+				for _, ch := range outputs {
+					safeClose(ch)
 				}
 
 				return fmt.Errorf("context canceled: %w", ctx.Err())
 			}
 		case <-ctx.Done():
+			drainSeparator(input, outputs, &index)
+
 			for _, ch := range outputs {
 				safeClose(ch)
 			}
 
 			return fmt.Errorf("context canceled: %w", ctx.Err())
+		}
+	}
+}
+
+func drainMultiplexer(inputs []chan string, output chan string) {
+	for _, ch := range inputs {
+		if ch == nil {
+			continue
+		}
+
+		for {
+			select {
+			case data, ok := <-ch:
+				if !ok {
+					return
+				}
+
+				if strings.Contains(data, "no multiplexer") {
+					continue
+				}
+
+				select {
+				case output <- data:
+				default:
+					return
+				}
+			default:
+				return
+			}
 		}
 	}
 }
@@ -135,11 +237,15 @@ func MultiplexerFunc(
 				select {
 				case output <- data:
 				case <-ctx.Done():
+					drainMultiplexer(inputs, output)
+
 					safeClose(output)
 
 					return fmt.Errorf("context canceled: %w", ctx.Err())
 				}
 			case <-ctx.Done():
+				drainMultiplexer(inputs, output)
+
 				safeClose(output)
 
 				return fmt.Errorf("context canceled: %w", ctx.Err())
