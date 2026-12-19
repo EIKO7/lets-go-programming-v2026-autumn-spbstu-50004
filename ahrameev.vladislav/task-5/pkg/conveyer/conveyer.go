@@ -146,30 +146,24 @@ func (c *conveyerImpl) Run(ctx context.Context) error {
 
 	c.mu.Unlock()
 
-	var runErr error
-	completedCount := 0
-
-	for completedCount < len(c.handlers) {
+	for completed := 0; completed < len(c.handlers); {
 		select {
 		case <-runCtx.Done():
-			runErr = runCtx.Err()
 			c.closeAllChannels()
 
-			return runErr
+			return nil
 		case err := <-errCh:
-			runErr = err
 			cancel()
-			c.closeAllChannels()
 
-			return runErr
+			return err
 		case <-doneCh:
-			completedCount++
+			completed++
 		}
 	}
 
 	c.closeAllChannels()
 
-	return runErr
+	return nil
 }
 
 func (c *conveyerImpl) closeAllChannels() {
