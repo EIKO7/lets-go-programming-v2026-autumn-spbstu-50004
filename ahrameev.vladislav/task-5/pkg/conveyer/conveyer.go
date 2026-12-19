@@ -19,3 +19,12 @@ type SeparatorFunc func(
 	input chan string,
 	outputs []chan string,
 ) error
+
+type conveyer interface {
+	RegisterDecorator(fn DecoratorFunc, input string, output string)
+	RegisterMultiplexer(fn MultiplexerFunc, inputs []string, output string)
+	RegisterSeparator(fn SeparatorFunc, input string, outputs []string)
+	Run(ctx context.Context) error
+	Send(input string, data string) error
+	Recv(output string) (string, error)
+}
