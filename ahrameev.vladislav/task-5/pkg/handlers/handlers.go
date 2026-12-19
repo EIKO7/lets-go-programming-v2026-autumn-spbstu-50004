@@ -78,3 +78,49 @@ func SeparatorFunc(
 		}
 	}
 }
+
+func MultiplexerFunc(
+	ctx context.Context,
+	inputs []chan string,
+	output chan string,
+) error {
+	defer close(output)
+
+	if len(inputs) == 0 {
+		return nil
+	}
+
+	closedCount := 0
+
+	for closedCount < len(inputs) {
+		for channelIndex, channel := range inputs {
+			if channel == nil {
+				continue
+			}
+
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case data, ok := <-channel:
+				if !ok {
+					inputs[channelIndex] = nil
+					closedCount++
+
+					continue
+				}
+
+				if strings.Contains(data, "no multiplexer") {
+					continue
+				}
+
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case output <- data:
+				}
+			}
+		}
+	}
+
+	return nil
+}
