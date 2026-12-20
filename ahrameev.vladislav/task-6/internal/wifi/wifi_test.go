@@ -4,11 +4,15 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"testing"
 
 	"ahrameev.vladislav/task-6/internal/wifi"
 
-	"github.com/mdlayher/wifi"
+	mdwifi "github.com/mdlayher/wifi"
+	"github.com/stretchr/testify/require"
 )
+
+//go:generate mockery --all --testonly --quiet --outpkg wifi_test --output .
 
 type rowTestWiFi struct {
 	addrs       []string
@@ -42,25 +46,85 @@ func parseMACs(macStr []string) []net.HardwareAddr {
 	return addrs
 }
 
-func mockIfaces(addrs []string) []*wifi.Interface {
-	var interfaces []*wifi.Interface
+func mockIfaces(addrs []string) []*mdwifi.Interface {
+	var interfaces []*mdwifi.Interface
 	for i, addrStr := range addrs {
 		hwAddr := parseMAC(addrStr)
 		if hwAddr == nil {
 			continue
 		}
 
-		iface := &wifi.Interface{
+		iface := &mdwifi.Interface{
 			Index:        i + 1,
 			Name:         fmt.Sprintf("eth%d", i+1),
 			HardwareAddr: hwAddr,
 			PHY:          1,
 			Device:       1,
-			Type:         wifi.InterfaceTypeAPVLAN,
+			Type:         mdwifi.InterfaceTypeAPVLAN,
 			Frequency:    0,
 		}
 		interfaces = append(interfaces, iface)
 	}
 
 	return interfaces
+}
+
+func TestGetAddresses(t *testing.T) {
+	t.Parallel()
+
+	for _, row := range wifiTestTable {
+		t.Run("", func(t *testing.T) {
+			t.Parallel()
+
+			mockWiFi := NewWiFiHandle(t)
+			wifiService := wifi.New(mockWiFi)
+
+			mockWiFi.On("Interfaces").Return(mockIfaces(row.addrs), row.errExpected)
+
+			actualAddrs, err := wifiService.GetAddresses()
+
+			if row.errExpected != nil {
+				require.Error(t, err)
+				require.Nil(t, actualAddrs)
+
+				return
+			}
+
+			require.NoError(t, err)
+			require.Equal(t, parseMACs(row.addrs), actualAddrs)
+		})
+	}
+}
+
+func TestGetNames(t *testing.T) {
+	t.Parallel()
+
+	for _, row := range wifiTestTable {
+		t.Run("", func(t *testing.T) {
+			t.Parallel()
+
+			mockWiFi := NewWiFiHandle(t)
+			wifiService := wifi.New(mockWiFi)
+
+			mockWiFi.On("Interfaces").Return(mockIfaces(row.addrs), row.errExpected)
+
+			actualNames, err := wifiService.GetNames()
+
+			if row.errExpected != nil {
+				require.Error(t, err)
+				require.Nil(t, actualNames)
+
+				return
+			}
+
+			require.NoError(t, err)
+
+			expectedNames := make([]string, 0, len(row.addrs))
+			for j := range row.addrs {
+				expectedNames = append(expectedNames, fmt.Sprintf("eth%d", j+1))
+			}
+
+			require.Equal(t, expectedNames, actualNames)
+		})
+	}
 }
