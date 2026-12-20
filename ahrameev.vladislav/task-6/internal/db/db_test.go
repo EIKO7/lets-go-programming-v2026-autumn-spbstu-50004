@@ -12,7 +12,9 @@ import (
 
 type rowTestDb struct {
 	names       []string
-	errExpected error
+	errContains string
+	scanError   bool
+	rowsError   error
 }
 
 var getNamesTestTable = []rowTestDb{
@@ -20,8 +22,16 @@ var getNamesTestTable = []rowTestDb{
 		names: []string{"Ivan", "Gena228"},
 	},
 	{
-		names:       nil,
-		errExpected: errors.New("db query: ExpectedError"),
+		errContains: "db query",
+	},
+	{
+		scanError:   true,
+		errContains: "rows scanning",
+	},
+	{
+		names:       []string{"Ivan", "Gena"},
+		rowsError:   errors.New("ExpectedError"),
+		errContains: "rows error",
 	},
 }
 
@@ -30,15 +40,33 @@ var getUniqueNamesTestTable = []rowTestDb{
 		names: []string{"Ivan", "Gena228"},
 	},
 	{
-		names:       nil,
-		errExpected: errors.New("db query: ExpectedError"),
+		errContains: "db query",
+	},
+	{
+		scanError:   true,
+		errContains: "rows scanning",
+	},
+	{
+		names:       []string{"Ivan", "Gena"},
+		rowsError:   errors.New("ExpectedError"),
+		errContains: "rows error",
 	},
 }
 
-func mockDbRows(names []string) *sqlmock.Rows {
+func mockDbRows(row rowTestDb) *sqlmock.Rows {
 	rows := sqlmock.NewRows([]string{"name"})
-	for _, name := range names {
-		rows = rows.AddRow(name)
+
+	if row.scanError {
+		rows.AddRow(nil)
+		return rows
+	}
+
+	for _, name := range row.names {
+		rows.AddRow(name)
+	}
+
+	if row.rowsError != nil {
+		rows.RowError(len(row.names)-1, row.rowsError)
 	}
 
 	return rows
@@ -56,14 +84,19 @@ func TestGetNames(t *testing.T) {
 
 			dbService := db.New(mockDB)
 
-			mock.ExpectQuery("SELECT name FROM users").
-				WillReturnRows(mockDbRows(row.names)).
-				WillReturnError(row.errExpected)
+			expect := mock.ExpectQuery("SELECT name FROM users")
+
+			if row.errContains == "db query" {
+				expect.WillReturnError(errors.New("ExpectedError"))
+			} else {
+				expect.WillReturnRows(mockDbRows(row))
+			}
 
 			names, err := dbService.GetNames()
 
-			if row.errExpected != nil {
+			if row.errContains != "" {
 				require.Error(t, err)
+				require.Contains(t, err.Error(), row.errContains)
 				require.Nil(t, names)
 
 				return
@@ -87,14 +120,19 @@ func TestGetUniqueNames(t *testing.T) {
 
 			dbService := db.New(mockDB)
 
-			mock.ExpectQuery("SELECT DISTINCT name FROM users").
-				WillReturnRows(mockDbRows(row.names)).
-				WillReturnError(row.errExpected)
+			expect := mock.ExpectQuery("SELECT DISTINCT name FROM users")
+
+			if row.errContains == "db query" {
+				expect.WillReturnError(errors.New("ExpectedError"))
+			} else {
+				expect.WillReturnRows(mockDbRows(row))
+			}
 
 			names, err := dbService.GetUniqueNames()
 
-			if row.errExpected != nil {
+			if row.errContains != "" {
 				require.Error(t, err)
+				require.Contains(t, err.Error(), row.errContains)
 				require.Nil(t, names)
 
 				return
