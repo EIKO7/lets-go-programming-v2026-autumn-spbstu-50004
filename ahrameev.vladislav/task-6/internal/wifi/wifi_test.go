@@ -58,10 +58,6 @@ func mockIfaces(addrs []string) []*mdwifi.Interface {
 			Index:        i + 1,
 			Name:         fmt.Sprintf("eth%d", i+1),
 			HardwareAddr: hwAddr,
-			PHY:          1,
-			Device:       1,
-			Type:         mdwifi.InterfaceTypeAPVLAN,
-			Frequency:    0,
 		}
 		interfaces = append(interfaces, iface)
 	}
