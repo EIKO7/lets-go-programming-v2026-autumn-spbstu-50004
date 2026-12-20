@@ -14,18 +14,11 @@ import (
 
 //go:generate mockery --all --testonly --quiet --outpkg wifi_test --output .
 
+var errExpected = errors.New("ExpectedError")
+
 type rowTestWiFi struct {
 	addrs       []string
 	errExpected error
-}
-
-var wifiTestTable = []rowTestWiFi{
-	{
-		addrs: []string{"00:11:22:33:44:55", "aa:bb:cc:dd:ee:ff"},
-	},
-	{
-		errExpected: errors.New("ExpectedError"),
-	},
 }
 
 func parseMAC(macStr string) net.HardwareAddr {
@@ -38,7 +31,8 @@ func parseMAC(macStr string) net.HardwareAddr {
 }
 
 func parseMACs(macStr []string) []net.HardwareAddr {
-	var addrs []net.HardwareAddr
+	addrs := make([]net.HardwareAddr, 0, len(macStr))
+
 	for _, addr := range macStr {
 		addrs = append(addrs, parseMAC(addr))
 	}
@@ -47,7 +41,8 @@ func parseMACs(macStr []string) []net.HardwareAddr {
 }
 
 func mockIfaces(addrs []string) []*mdwifi.Interface {
-	var interfaces []*mdwifi.Interface
+	interfaces := make([]*mdwifi.Interface, 0, len(addrs))
+
 	for i, addrStr := range addrs {
 		hwAddr := parseMAC(addrStr)
 		if hwAddr == nil {
@@ -58,6 +53,10 @@ func mockIfaces(addrs []string) []*mdwifi.Interface {
 			Index:        i + 1,
 			Name:         fmt.Sprintf("eth%d", i+1),
 			HardwareAddr: hwAddr,
+			PHY:          1,
+			Device:       1,
+			Type:         mdwifi.InterfaceTypeAPVLAN,
+			Frequency:    0,
 		}
 		interfaces = append(interfaces, iface)
 	}
@@ -67,6 +66,15 @@ func mockIfaces(addrs []string) []*mdwifi.Interface {
 
 func TestGetAddresses(t *testing.T) {
 	t.Parallel()
+
+	wifiTestTable := []rowTestWiFi{
+		{
+			addrs: []string{"00:11:22:33:44:55", "aa:bb:cc:dd:ee:ff"},
+		},
+		{
+			errExpected: errExpected,
+		},
+	}
 
 	for _, row := range wifiTestTable {
 		t.Run("", func(t *testing.T) {
@@ -94,6 +102,15 @@ func TestGetAddresses(t *testing.T) {
 
 func TestGetNames(t *testing.T) {
 	t.Parallel()
+
+	wifiTestTable := []rowTestWiFi{
+		{
+			addrs: []string{"00:11:22:33:44:55", "aa:bb:cc:dd:ee:ff"},
+		},
+		{
+			errExpected: errExpected,
+		},
+	}
 
 	for _, row := range wifiTestTable {
 		t.Run("", func(t *testing.T) {
